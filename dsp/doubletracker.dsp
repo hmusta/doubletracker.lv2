@@ -112,7 +112,19 @@ with {
     timeSinceOnset = (+(1) ~ *(1 - onset));
     sustainFactor = 1.0 + min(1.0, timeSinceOnset / (0.5 * ma.SR));
     dynPitchDepth = pitchDepthMs * sustainFactor;
-    pitchDelaySamp = (pitchCenterMs + pitchLfo * dynPitchDepth) * 0.001 * ma.SR;
+
+    // The depth scales the drift *rate*, not the delay position. Multiplying the
+    // LFO by a depth that resets on every onset would make the delay jump and then
+    // glide back over 0.5 s: a detune of up to ~30 cents right after each attack,
+    // which beats against the dry signal as a strong chorus in a mono folddown.
+    // So integrate the LFO's per-sample change scaled by the current depth instead.
+    // In steady state this is identical to pitchLfo * dynPitchDepth; the gentle pull
+    // (4 s time constant) only stops leftovers from depth changes accumulating.
+    pitchTargetMs = pitchLfo * dynPitchDepth;
+    pitchStepMs   = (pitchLfo - pitchLfo') * dynPitchDepth;
+    pitchPull     = 1.0 / (4.0 * ma.SR);
+    pitchOffsetMs = \(prev).(prev + pitchStepMs + (pitchTargetMs - prev) * pitchPull) ~ _;
+    pitchDelaySamp = (pitchCenterMs + pitchOffsetMs) * 0.001 * ma.SR;
 
     // Quasi-random slow wander for delay and drift
     wander1 = os.osc(0.037) * 0.5 + os.osc(0.051) * 0.3 + os.osc(0.079) * 0.2;
