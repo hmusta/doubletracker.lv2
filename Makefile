@@ -43,11 +43,13 @@ all: $(STAMP)
 
 # Newer faust2lv2 writes the bundle next to the .dsp file; move it to the
 # top level, where install expects it.
-$(STAMP): $(DSP) Makefile
+# faust2lv2 has no preset support, so add the factory presets to the bundle.
+$(STAMP): $(DSP) lv2/presets.ttl lv2/manifest-presets.ttl Makefile
 	rm -rf $(BUNDLE) $(dir $(DSP))$(BUNDLE)
 	faust2lv2 $(FAUST_FLAGS) $(DSP)
 	if [ -d $(dir $(DSP))$(BUNDLE) ]; then mv $(dir $(DSP))$(BUNDLE) .; fi
-	touch $@
+	cp lv2/presets.ttl $(BUNDLE)/
+	cat lv2/manifest-presets.ttl >> $@
 
 clean:
 	rm -rf $(BUNDLE) $(dir $(DSP))$(BUNDLE)

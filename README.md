@@ -27,6 +27,14 @@ The wet channel has a fixed +1.5 dB gain bias to keep it consistently present in
 | **Sensitivity** | 0.0 - 1.0 | 0.5 | Onset detection threshold on a dB scale: 0 dBFS at 0.0 down to -60 dBFS at 1.0 (6 dB per 0.1). The default of -30 dBFS suits a typical DI peaking around -14 dBFS; lower it for hot or distorted input, raise it for quiet picking. Used to scale pitch drift depth on sustained notes. |
 | **Output** | -12 - +6 dB | 0 dB | Output gain applied to both channels. |
 
+### Presets
+
+| Preset | Timing | Push | Drift | Sensitivity | Output | Description |
+|---|---|---|---|---|---|---|
+| **Realistic** | 0.3 | 0.15 | 0.35 | 0.5 | 0 dB | A tighter, subtler double than the defaults: about 10-28 ms of lag, no phaser-like swirl, and about 4 cents RMS of pitch drift. |
+
+Presets are defined in `lv2/presets.ttl` and added to the bundle at build time.
+
 ## Building
 
 ### Dependencies

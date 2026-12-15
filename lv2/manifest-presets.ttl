@@ -1,0 +1,11 @@
+
+# Factory presets (appended to the faust2lv2-generated manifest by the Makefile)
+
+@prefix lv2:  <http://lv2plug.in/ns/lv2core#> .
+@prefix pset: <http://lv2plug.in/ns/ext/presets#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<https://faustlv2.bitbucket.io/doubletracker#preset-realistic>
+    a pset:Preset ;
+    lv2:appliesTo <https://faustlv2.bitbucket.io/doubletracker> ;
+    rdfs:seeAlso <presets.ttl> .
