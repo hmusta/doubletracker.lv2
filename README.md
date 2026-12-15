@@ -10,7 +10,7 @@ The wet path applies several layers of processing to differentiate it from the d
 
 1. **Micro-delay** - A slowly wandering delay (5-60 ms depending on Timing) built from quasi-random sinusoidal wander plus a slow drift component. Simulates natural timing variation between two performances.
 2. **Allpass phase shifting** - 8 cascaded first-order allpass filters with LFO-modulated coefficients. The Push control scales both the modulation depth and speed, creating timbral/phase differences between the channels.
-3. **Pitch modulation** - A modulated delay line centered at 5 ms, driven by three slow, non-harmonically related oscillators (0.04-0.11 Hz), adds quasi-random pitch drift. Drift is gentler right after a detected onset and doubles over the next 0.5 s of sustain (up to ±20 ms of delay excursion; delays below 0 ms are clamped). The onset only changes how fast the pitch drifts, never the delay position itself, so note attacks don't cause pitch glides that would sound like chorus when the stereo output is summed to mono.
+3. **Pitch modulation** - A modulated delay line centered at 5 ms, driven by three slow, non-harmonically related oscillators (0.04-0.11 Hz), adds quasi-random pitch drift. The Drift control sets the overall depth. Drift is gentler right after a detected onset and doubles over the next 0.5 s of sustain (up to ±20 ms of delay excursion at the default Drift, ±40 ms at maximum; delays below 0 ms are clamped). The onset only changes how fast the pitch drifts, never the delay position itself, so note attacks don't cause pitch glides that would sound like chorus when the stereo output is summed to mono.
 4. **Spectral tilt** - A slowly wandering high-shelf filter (±1.1 dB at 1 kHz) provides time-varying tonal variation.
 5. **Asymmetric saturation** - Soft clipping with 2nd and 3rd harmonic generation adds timbral coloring that differs from the dry signal.
 6. **Transient softener** - Reduces fast attack transients by up to 25%, simulating pick angle and pressure variation between takes.
@@ -23,7 +23,8 @@ The wet channel has a fixed +1.5 dB gain bias to keep it consistently present in
 |---|---|---|---|
 | **Timing** | 0.0 - 1.0 | 0.5 | Controls the range of micro-delays (5-60 ms). Low values give tight doubling, high values give a looser feel. |
 | **Push** | 0.0 - 1.0 | 0.5 | Controls allpass phase-shifting depth and LFO speed (1×-6×). At 0 the wet signal has no phase modulation. At 1.0 there is noticeable tonal movement. |
-| **Sensitivity** | 0.0 - 1.0 | 0.5 | Onset detection threshold. Covers the full dynamic range from quiet DI picking (high sensitivity) to heavy distortion (low sensitivity). Used to scale pitch drift depth on sustained notes. |
+| **Drift** | 0.0 - 1.0 | 0.5 | Pitch drift depth. 0 turns pitch modulation off, 0.5 gives about 5.6 cents RMS (13 cents peak), 1.0 doubles it. |
+| **Sensitivity** | 0.0 - 1.0 | 0.5 | Onset detection threshold on a dB scale: 0 dBFS at 0.0 down to -60 dBFS at 1.0 (6 dB per 0.1). The default of -30 dBFS suits a typical DI peaking around -14 dBFS; lower it for hot or distorted input, raise it for quiet picking. Used to scale pitch drift depth on sustained notes. |
 | **Output** | -12 - +6 dB | 0 dB | Output gain applied to both channels. |
 
 ## Building

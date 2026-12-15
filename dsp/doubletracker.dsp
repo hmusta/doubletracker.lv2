@@ -27,12 +27,16 @@ import("stdfaust.lib");
 timing      = hslider("Timing", 0.5, 0.0, 1.0, 0.001);
 push        = hslider("Push", 0.5, 0.0, 1.0, 0.001);
 sensitivity = hslider("Sensitivity", 0.5, 0.0, 1.0, 0.001);
+drift       = hslider("Drift", 0.5, 0.0, 1.0, 0.001);  // no smoothing needed: it scales the drift rate, so steps cannot click
 outGain     = hslider("Output", 0.0, -12.0, 6.0, 0.1) : ba.db2linear;
 
 // === Constants ===
 MAX_SR = 192000;  // assumed ceiling sample rate for buffer allocation
 maxDelaySamples = int(0.060 * MAX_SR) + 1;
-threshold = 0.005 + (1.0 - sensitivity) * 0.895;
+// Onset threshold on a dB scale: 0 dBFS at sensitivity 0 down to -60 dBFS at 1,
+// 6 dB per 0.1. A linear scale squeezed typical DI levels (envelope peaks around
+// -40 to -20 dBFS) into the top few percent of the knob.
+threshold = ba.db2linear(-60.0 * sensitivity);
 
 // === Schmitt trigger with hysteresis ===
 // Must drop below lo to re-arm, must exceed hi to fire
@@ -79,8 +83,10 @@ allpassChain = fi.tf1(c1, 1, c1) : fi.tf1(c2, 1, c2)
 // has filter state ~1e5x larger than output due to coefficient quantization,
 // and FMA on ARM64 can push the effective pole outside the unit circle).
 pitchCenterMs = 5.0;
-pitchDepthMs  = 10.0;
-pitchMaxDelay = int((pitchCenterMs + pitchDepthMs * 2.0) * 0.001 * MAX_SR) + 1;
+pitchDepthMs  = 10.0;    // at Drift 0.5
+driftScale    = drift * 2.0;  // Drift 0 = no pitch drift, 0.5 = 1x, 1 = 2x
+// Worst case: 2x Drift and 2x sustainFactor
+pitchMaxDelay = int((pitchCenterMs + pitchDepthMs * 2.0 * 2.0) * 0.001 * MAX_SR) + 1;
 pitchLfo = os.osc(0.043) * 0.5 + os.osc(0.071) * 0.3 + os.osc(0.109) * 0.2;
 
 // === Subtle nonlinear coloring ===
@@ -111,7 +117,7 @@ with {
     // Dynamic pitch drift: increases during sustained notes
     timeSinceOnset = (+(1) ~ *(1 - onset));
     sustainFactor = 1.0 + min(1.0, timeSinceOnset / (0.5 * ma.SR));
-    dynPitchDepth = pitchDepthMs * sustainFactor;
+    dynPitchDepth = pitchDepthMs * driftScale * sustainFactor;
 
     // The depth scales the drift *rate*, not the delay position. Multiplying the
     // LFO by a depth that resets on every onset would make the delay jump and then
@@ -135,8 +141,8 @@ with {
     rv = wander1 * 0.4 + 0.5;
     minMs = 5.0 + timing * 15.0;
     maxMs = 15.0 + timing * 45.0;
-    drift = wander2 * 2.0;
-    delayMs   = minMs + rv * (maxMs - minMs) + drift;
+    delayDrift = wander2 * 2.0;
+    delayMs   = minMs + rv * (maxMs - minMs) + delayDrift;
     delaySamp = delayMs * 0.001 * ma.SR : si.smooth(ba.tau2pole(0.015));
 
     // Fixed +1.5dB gain bias on wet channel
