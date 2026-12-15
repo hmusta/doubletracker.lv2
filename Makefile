@@ -25,15 +25,34 @@ DSP    = dsp/doubletracker.dsp
 # -ftz 2 (mask-based) is faster but has a Faust codegen bug with negated temps
 FAUST_FLAGS = -ftz 1
 
+# faust2lv2 only searches a few fixed paths for its architecture files, which
+# misses e.g. Homebrew installs; ask faust where they are unless already set.
+ifndef FAUSTLIB
+FAUSTLIB := $(shell faust --archdir)
+endif
+export FAUSTLIB
+
+# Build stamp: a file faust2lv2 always generates, so make can compare timestamps
+# (a directory's mtime is unreliable). Rebuilds only when the DSP or this
+# Makefile (e.g. FAUST_FLAGS) changes.
+STAMP = $(BUNDLE)/manifest.ttl
+
 .PHONY: all clean install uninstall
 
-all:
+all: $(STAMP)
+
+# Newer faust2lv2 writes the bundle next to the .dsp file; move it to the
+# top level, where install expects it.
+$(STAMP): $(DSP) Makefile
+	rm -rf $(BUNDLE) $(dir $(DSP))$(BUNDLE)
 	faust2lv2 $(FAUST_FLAGS) $(DSP)
+	if [ -d $(dir $(DSP))$(BUNDLE) ]; then mv $(dir $(DSP))$(BUNDLE) .; fi
+	touch $@
 
 clean:
-	rm -rf $(BUNDLE)
+	rm -rf $(BUNDLE) $(dir $(DSP))$(BUNDLE)
 
-install: all
+install: $(STAMP)
 	mkdir -p $(PREFIX)
 	cp -r $(BUNDLE) $(PREFIX)/
 
