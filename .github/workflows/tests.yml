@@ -1,0 +1,23 @@
+name: Unit tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    # Pinned rather than ubuntu-latest: the Faust version comes from this
+    # release's apt archive (2.70.3 on 24.04), and the test thresholds were
+    # set against real measurements.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Faust
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y faust
+          faust --version
+
+      - name: Run unit tests
+        run: make test

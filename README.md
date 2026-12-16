@@ -61,6 +61,17 @@ make install PREFIX=/usr/lib/lv2
 make uninstall
 ```
 
+## Testing
+
+```sh
+make test                   # one PASS/FAIL line per test
+make test TEST_FLAGS=-v     # also print every measurement
+```
+
+The tests compile the DSP to a plain C++ class with `faust` and drive it with synthetic signals (noise, sines, tone bursts), one per modelled effect: micro-delay range per Timing, allpass phase smearing per Push, pitch drift per Drift, onset detection per Sensitivity, spectral tilt, saturation harmonics, transient softening and the wet gain bias. They also check mono compatibility (no pitch glide after note attacks, no average cancellation below 300 Hz when the channels are summed), stability at 44.1-192 kHz, and that the factory presets name every control correctly. They need only `faust` and a C++17 compiler; `faust2lv2` and the LV2 headers aren't required.
+
+GitHub Actions runs them on every push and pull request (`.github/workflows/tests.yml`).
+
 ## License
 
 This project is licensed under the [GNU General Public License v3.0](LICENSE).

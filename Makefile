@@ -37,7 +37,7 @@ export FAUSTLIB
 # Makefile (e.g. FAUST_FLAGS) changes.
 STAMP = $(BUNDLE)/manifest.ttl
 
-.PHONY: all clean install uninstall
+.PHONY: all clean install uninstall test
 
 all: $(STAMP)
 
@@ -51,8 +51,24 @@ $(STAMP): $(DSP) lv2/presets.ttl lv2/manifest-presets.ttl Makefile
 	cp lv2/presets.ttl $(BUNDLE)/
 	cat lv2/manifest-presets.ttl >> $@
 
+# Unit tests: compile the DSP to a plain C++ class and run the test program
+# against it (see tests/test_doubletracker.cpp). TEST_FLAGS=-v prints every
+# measurement.
+TEST_BUILD = tests/build
+TEST_FLAGS ?=
+
+$(TEST_BUILD)/doubletracker_dsp.h: $(DSP) Makefile
+	mkdir -p $(TEST_BUILD)
+	faust $(FAUST_FLAGS) -cn DoubleTrackerDSP $(DSP) -o $@
+
+$(TEST_BUILD)/run_tests: tests/test_doubletracker.cpp $(TEST_BUILD)/doubletracker_dsp.h
+	$(CXX) -std=c++17 -O2 -Wall -I$(TEST_BUILD) $< -o $@
+
+test: $(TEST_BUILD)/run_tests
+	$(TEST_BUILD)/run_tests $(TEST_FLAGS) lv2/presets.ttl
+
 clean:
-	rm -rf $(BUNDLE) $(dir $(DSP))$(BUNDLE)
+	rm -rf $(BUNDLE) $(dir $(DSP))$(BUNDLE) $(TEST_BUILD)
 
 install: $(STAMP)
 	mkdir -p $(PREFIX)
