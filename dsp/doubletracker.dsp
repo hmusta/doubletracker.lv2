@@ -57,6 +57,11 @@ with {
     };
 };
 
+// === Band-limited fractional delay ===
+// Both delay lines move all the time, so they read between samples through a
+// windowed-sinc resampler instead of linear interpolation (see sincdelay.lib).
+sd = library("sincdelay.lib");
+
 // === Allpass phase shifting ===
 // 8 cascaded first-order allpasses (H(z) = (a + z^-1) / (1 + a*z^-1))
 // using fi.tf1(b0, b1, a1): y[n] = b0*x[n] + b1*x[n-1] - a1*y[n-1]
@@ -154,8 +159,8 @@ with {
     tiltDb = wander3 * 1.1;
 
     // Wet path: micro-delay → allpass → pitch mod → spectral tilt → saturation → transient soft → gain
-    wet = x : de.fdelay(maxDelaySamples, delaySamp) : allpassChain
-        : de.fdelay(pitchMaxDelay, pitchDelaySamp)
+    wet = x : sd.sincDelay(maxDelaySamples, delaySamp) : allpassChain
+        : sd.sincDelay(pitchMaxDelay, pitchDelaySamp)
         : fi.highshelf(1, tiltDb, 1000) : subtleSat : transientSoft
         : *(onsetGain * ampDrift);
 };

@@ -1,0 +1,89 @@
+/*
+ * Copyright (C) 2026 Kamil Lulko <kamil.lulko@gmail.com>
+ *
+ * This file is part of DoubleTracker.
+ *
+ * DoubleTracker is free software: you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License as published by
+ * the Free Software Foundation, either version 3 of the License, or
+ * (at your option) any later version.
+ *
+ * DoubleTracker is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ * GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License
+ * along with DoubleTracker. If not, see <https://www.gnu.org/licenses/>.
+ */
+
+// Band-limited fractional delay for modulated delay lines.
+//
+// Usage:
+//   sd = library("sincdelay.lib");
+//   _ : sd.sincDelay(maxD, d) : _
+//
+// where maxD is the longest delay in samples (a constant) and d the delay in
+// samples, fractional and free to change every sample. Delays are clamped to
+// [SINC_HALF, maxD].
+//
+// Linear interpolation (de.fdelay) leaves spectral images that a moving delay
+// shifts away from each partial, so they fold back as inharmonic grit near high
+// notes (about -26 dB next to a 9 kHz tone at 48 kHz), and it dulls the top
+// octave by an amount that varies with the fractional delay. sincDelay reads the
+// delay line through a Kaiser-windowed sinc instead: flat to about 0.42*SR
+// (18.4 kHz at 44.1 kHz) with images about 80 dB down.
+//
+// Faust inlines this into the program that uses it; nothing is compiled or
+// installed separately.
+
+declare name "sincdelay";
+declare author "varcain";
+declare license "GPL-3.0-or-later";
+
+ba = library("basics.lib");
+de = library("delays.lib");
+ma = library("maths.lib");
+
+SINC_TAPS   = 32;    // kernel length in samples
+SINC_HALF   = SINC_TAPS / 2;
+SINC_PHASES = 512;   // kernel table resolution per sample, read with linear interpolation
+SINC_BETA   = 8.0;   // Kaiser window shape: about 80 dB stopband
+
+// Modified Bessel function of the first kind, order 0 (series; only used to fill the table)
+besselI0(x) = sum(k, 24, pow(pow(x * 0.5, k) / fact(k), 2))
+with {
+    fact(0) = 1.0;
+    fact(n) = float(n) * fact(n - 1);
+};
+
+// Windowed sinc at continuous position t (samples), zero outside the window
+sincKernel(t) = sinc * kaiser * (abs(t) < SINC_HALF)
+with {
+    ts     = ba.if(abs(t) < 1e-6, 1e-6, t);
+    sinc   = sin(ma.PI * ts) / (ma.PI * ts);
+    kaiser = besselI0(SINC_BETA * sqrt(max(0.0, 1.0 - (t / SINC_HALF) ^ 2))) / besselI0(SINC_BETA);
+};
+
+// Kernel table: entry i holds the kernel at t = i / SINC_PHASES - SINC_HALF.
+// One spare entry past the end for the interpolation's upper neighbour.
+sincTableSize = SINC_TAPS * SINC_PHASES + 2;
+sincTable(i) = rdtable(sincTableSize, sincKernel(float(ba.time) / SINC_PHASES - SINC_HALF), i);
+
+// Delay x by d samples (fractional). The kernel needs SINC_HALF samples on either
+// side of the read point, so the delay is clamped to [SINC_HALF, maxD].
+sincDelay(maxD, d, x) = sum(i, SINC_TAPS, de.delay(maxD + SINC_TAPS, di + i - SINC_HALF + 1, x) * weight(i))
+with {
+    dc = min(maxD, max(SINC_HALF, d));
+    di = int(dc);
+    a  = dc - di;   // fractional part, 0..1
+    // Tap i sits at t = i - SINC_HALF + 1 - a from the read point
+    weight(i) = h0 + fr * (h1 - h0)
+    with {
+        pos = (float(i + 1) - a) * SINC_PHASES;
+        i0  = int(pos);
+        fr  = pos - i0;
+        h0  = sincTable(i0);
+        h1  = sincTable(i0 + 1);
+    };
+};

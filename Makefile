@@ -20,6 +20,8 @@
 PREFIX ?= $(HOME)/.lv2
 BUNDLE = doubletracker.lv2
 DSP    = dsp/doubletracker.dsp
+# Local Faust libraries the DSP imports (found next to the .dsp file)
+DSP_LIBS = dsp/sincdelay.lib
 
 # Faust flags: -ftz 1 inserts fabs-based denormal flushing (works on all architectures)
 # -ftz 2 (mask-based) is faster but has a Faust codegen bug with negated temps
@@ -44,7 +46,7 @@ all: $(STAMP)
 # Newer faust2lv2 writes the bundle next to the .dsp file; move it to the
 # top level, where install expects it.
 # faust2lv2 has no preset support, so add the factory presets to the bundle.
-$(STAMP): $(DSP) lv2/presets.ttl lv2/manifest-presets.ttl Makefile
+$(STAMP): $(DSP) $(DSP_LIBS) lv2/presets.ttl lv2/manifest-presets.ttl Makefile
 	rm -rf $(BUNDLE) $(dir $(DSP))$(BUNDLE)
 	faust2lv2 $(FAUST_FLAGS) $(DSP)
 	if [ -d $(dir $(DSP))$(BUNDLE) ]; then mv $(dir $(DSP))$(BUNDLE) .; fi
@@ -57,11 +59,16 @@ $(STAMP): $(DSP) lv2/presets.ttl lv2/manifest-presets.ttl Makefile
 TEST_BUILD = tests/build
 TEST_FLAGS ?=
 
-$(TEST_BUILD)/doubletracker_dsp.h: $(DSP) Makefile
+$(TEST_BUILD)/doubletracker_dsp.h: $(DSP) $(DSP_LIBS) Makefile
 	mkdir -p $(TEST_BUILD)
 	faust $(FAUST_FLAGS) -cn DoubleTrackerDSP $(DSP) -o $@
 
-$(TEST_BUILD)/run_tests: tests/test_doubletracker.cpp $(TEST_BUILD)/doubletracker_dsp.h
+# The resampler (dsp/sincdelay.lib) alone, for direct tests of its accuracy
+$(TEST_BUILD)/sincdelay_dsp.h: tests/sincdelay_test.dsp dsp/sincdelay.lib Makefile
+	mkdir -p $(TEST_BUILD)
+	faust $(FAUST_FLAGS) -I $(dir $(DSP)) -cn SincDelayDSP $< -o $@
+
+$(TEST_BUILD)/run_tests: tests/test_doubletracker.cpp $(TEST_BUILD)/doubletracker_dsp.h $(TEST_BUILD)/sincdelay_dsp.h
 	$(CXX) -std=c++17 -O2 -Wall -I$(TEST_BUILD) $< -o $@
 
 test: $(TEST_BUILD)/run_tests

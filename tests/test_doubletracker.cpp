@@ -77,6 +77,8 @@ struct dsp {
 };
 
 #include "doubletracker_dsp.h"
+#undef FAUSTCLASS
+#include "sincdelay_dsp.h"  // dsp/sincdelay.lib alone, from tests/sincdelay_test.dsp
 
 // --- Test framework ----------------------------------------------------------
 
@@ -147,6 +149,31 @@ static Stereo run(const std::vector<float>& in, const Params& p, int sr = SR) {
         d.compute(n, ib, ob);
     }
     return out;
+}
+
+// The resampler alone: x delayed by d[n] samples. The test DSP takes the delay
+// in units of SD_MAX samples, because Faust sizes delay lines assuming inputs
+// lie in [-1, 1]. Returns the output, and in dq the delays the DSP actually
+// received after rounding to float, so references can use exactly those.
+static const int SD_MAX = 4096;  // keep in sync with tests/sincdelay_test.dsp
+static std::vector<float> runSincDelay(const std::vector<float>& x, const std::vector<double>& d,
+                                       std::vector<double>* dq = nullptr) {
+    SincDelayDSP s;
+    s.init(SR);
+    std::vector<float> dn(d.size()), y(x.size());
+    for (size_t i = 0; i < d.size(); i++) dn[i] = (float)(d[i] / SD_MAX);
+    if (dq) {
+        dq->resize(d.size());
+        for (size_t i = 0; i < d.size(); i++) (*dq)[i] = (double)dn[i] * SD_MAX;
+    }
+    const size_t B = 256;
+    for (size_t i = 0; i < x.size(); i += B) {
+        int n = (int)std::min(B, x.size() - i);
+        float* ib[2] = {const_cast<float*>(x.data()) + i, dn.data() + i};
+        float* ob[1] = {y.data() + i};
+        s.compute(n, ib, ob);
+    }
+    return y;
 }
 
 // --- Test signals ------------------------------------------------------------
@@ -260,6 +287,37 @@ static double toneAmp(const std::vector<float>& y, size_t a, size_t n, double f)
         wsum += w;
     }
     return 2.0 * std::sqrt(re * re + im * im) / wsum;
+}
+
+// Power spectrum of y[a, a+n), n a power of two, Blackman-Harris window
+// (sidelobes below -92 dB). Bin k is at k * SR / n Hz.
+static std::vector<double> powerSpectrum(const std::vector<float>& y, size_t a, size_t n) {
+    std::vector<double> re(n), im(n, 0.0);
+    for (size_t i = 0; i < n; i++) {
+        double t = 2 * M_PI * i / (n - 1);
+        re[i] = y[a + i] * (0.35875 - 0.48829 * std::cos(t) + 0.14128 * std::cos(2 * t) -
+                            0.01168 * std::cos(3 * t));
+    }
+    for (size_t i = 1, j = 0; i < n; i++) {  // bit-reversal permutation
+        size_t bit = n >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+        if (i < j) { std::swap(re[i], re[j]); std::swap(im[i], im[j]); }
+    }
+    for (size_t len = 2; len <= n; len <<= 1) {  // iterative radix-2 FFT
+        double ang = -2 * M_PI / len;
+        for (size_t i = 0; i < n; i += len)
+            for (size_t k = 0; k < len / 2; k++) {
+                double c = std::cos(ang * k), s = std::sin(ang * k);
+                size_t p = i + k, q = p + len / 2;
+                double tr = re[q] * c - im[q] * s, ti = re[q] * s + im[q] * c;
+                re[q] = re[p] - tr; im[q] = im[p] - ti;
+                re[p] += tr; im[p] += ti;
+            }
+    }
+    std::vector<double> pw(n / 2);
+    for (size_t k = 0; k < n / 2; k++) pw[k] = re[k] * re[k] + im[k] * im[k];
+    return pw;
 }
 
 // Two cascaded one-pole lowpasses; highpass = input minus that.
@@ -404,10 +462,11 @@ static void testSensitivityAndSustainDrift() {
 }
 
 // Spectral tilt: the wet copy's high band wanders against its low band by up to
-// about +/-1.1 dB, slowly. Measured around its mean, because linear
-// interpolation in the delay lines also dulls the high band. That loss varies
-// with the fractional delay, so the high band starts at 2.5 kHz, where it is
-// small, and 2 s windows average it out; the tilt itself takes 14-32 s per cycle.
+// about +/-1.1 dB, slowly; the tilt takes 14-32 s per cycle, so 2 s windows
+// follow it. The wander is measured around its mean, which itself must be near
+// 0 dB: the band-limited delay lines keep the high band intact. (Linear
+// interpolation lost about 1.7 dB above 2.5 kHz, varying with the fractional
+// delay.)
 static void testSpectralTilt() {
     auto x = whiteNoise(secs(120), 0.05f);
     Params p;
@@ -422,6 +481,7 @@ static void testSpectralTilt() {
         tilt.push_back(db(rms(wh, a, b) / rms(dh, a, b)) - db(rms(wl, a, b) / rms(dl, a, b)));
     }
     double mean = meanOf(tilt);
+    check(std::fabs(mean) < 0.4, "no high-band loss in the wet path (mean tilt %+.2f dB, limit +/-0.4)", mean);
     double mn = *std::min_element(tilt.begin(), tilt.end()) - mean;
     double mx = *std::max_element(tilt.begin(), tilt.end()) - mean;
     check(mx - mn > 0.8, "high band wanders against the low band (span %.2f dB > 0.8)", mx - mn);
@@ -558,6 +618,127 @@ static void testStability() {
     }
 }
 
+// --- Resampler (sincDelay) ---------------------------------------------------
+// The wet path reads both of its moving delay lines through a 32-tap
+// Kaiser-windowed sinc. These tests drive it alone, with exact delays, and
+// compare against the ideal band-limited delay.
+
+// Error of the resampler against the ideal delay, for 0.5*cos(2*pi*fRel*n)
+// delayed by d[n] samples: 10*log10(error power / signal power).
+static double resamplerErrorDb(double fRel, const std::vector<double>& d) {
+    std::vector<float> x(d.size());
+    for (size_t n = 0; n < x.size(); n++) x[n] = (float)(0.5 * std::cos(2 * M_PI * fRel * n));
+    std::vector<double> dq;
+    auto y = runSincDelay(x, d, &dq);
+    double e = 0, s = 0;
+    for (size_t n = SD_MAX + 64; n < x.size(); n++) {  // after the buffer has filled
+        double ref = 0.5 * std::cos(2 * M_PI * fRel * (n - dq[n]));
+        e += (y[n] - ref) * (y[n] - ref);
+        s += ref * ref;
+    }
+    return 10 * std::log10(e / s + 1e-30);
+}
+
+static const double kResamplerFreqs[] = {0.0, 0.002, 0.02, 0.1, 0.2, 0.3, 0.4};  // x SR
+
+// Whole-sample delays need no interpolation: the kernel is 1 at the read point
+// and 0 at every other tap, so the output is the input shifted.
+static void testResamplerIntegerDelays() {
+    auto x = whiteNoise(secs(0.5), 0.5f, 99);
+    for (double d : {16.0, 100.0, 4000.0}) {
+        auto y = runSincDelay(x, std::vector<double>(x.size(), d));
+        double err = 0;
+        for (size_t n = SD_MAX + 64; n < x.size(); n++) err = std::max(err, (double)std::fabs(y[n] - x[n - (size_t)d]));
+        check(err < 1e-5, "delay %4.0f: output is the input %.0f samples earlier (max error %.1e)", d, d, err);
+    }
+}
+
+// Fractional delays: flat and accurate from DC to 0.4 x SR (17.6 kHz at
+// 44.1 kHz). Linear interpolation loses 3 dB at 0.25 x SR halfway between
+// samples, which shows here as an error near -10 dB.
+static void testResamplerFractionalDelays() {
+    for (double d : {16.5, 100.25, 100.5, 100.77, 100.999}) {
+        double worst = -999, worstF = 0;
+        for (double f : kResamplerFreqs) {
+            double e = resamplerErrorDb(f, std::vector<double>(secs(0.5), d));
+            info("      delay %.3f, %.3f x SR: error %.1f dB", d, f, e);
+            if (e > worst) { worst = e; worstF = f; }
+        }
+        check(worst < -70, "delay %.3f: error at most %.1f dB from DC to 0.4 x SR (worst at %.3f x SR; limit -70)",
+              d, worst, worstF);
+    }
+}
+
+// Moving delays, like the plugin's: the output must be the input read at the
+// moving position, i.e. a clean Doppler shift. Linear interpolation leaves
+// images that the motion shifts off the tone (about -26 dB at 0.19 x SR).
+static void testResamplerMovingDelays() {
+    const size_t n = secs(1.0);
+    std::vector<double> up(n), down(n), wobble(n);
+    for (size_t i = 0; i < n; i++) {
+        up[i] = 200 + 0.005 * i;      // +0.005 samples per sample: about 9 cents flat
+        down[i] = 1000 - 0.02 * i;    // -0.02: about 34 cents sharp, down to 40 samples
+        wobble[i] = 300 + 250 * std::sin(2 * M_PI * 0.7 * i / SR);  // up to +/-0.023
+    }
+    const std::pair<const char*, std::vector<double>*> cases[] = {
+        {"rising delay", &up}, {"falling delay", &down}, {"wobbling delay", &wobble}};
+    for (auto& c : cases) {
+        double worst = -999, worstF = 0;
+        for (double f : kResamplerFreqs) {
+            double e = resamplerErrorDb(f, *c.second);
+            info("      %s, %.3f x SR: error %.1f dB", c.first, f, e);
+            if (e > worst) { worst = e; worstF = f; }
+        }
+        check(worst < -70, "%s: error at most %.1f dB from DC to 0.4 x SR (worst at %.3f x SR; limit -70)",
+              c.first, worst, worstF);
+    }
+}
+
+// The kernel needs 16 samples on either side of the read point, so delays
+// below 16 samples clamp to 16; delays past the line's length clamp to it.
+static void testResamplerClamping() {
+    auto x = whiteNoise(secs(0.5), 0.5f, 7);
+    const std::pair<double, double> cases[] = {{0.0, 16}, {-50.0, 16}, {15.3, 16}, {5000.0, SD_MAX}};
+    for (auto& c : cases) {
+        auto y = runSincDelay(x, std::vector<double>(x.size(), c.first));
+        double err = 0;
+        for (size_t n = SD_MAX + 64; n < x.size(); n++)
+            err = std::max(err, std::isfinite(y[n]) ? (double)std::fabs(y[n] - x[n - (size_t)c.second]) : 1e9);
+        check(err < 1e-5, "delay %.1f clamps to %.0f samples (max error %.1e)", c.first, c.second, err);
+    }
+}
+
+// In the plugin: with the modulation knobs at 0 the delays still wander a
+// little. A pure high tone must come out as that tone with no inharmonic
+// energy around it. Linear interpolation left -42 dB at 9 kHz and -37 dB at
+// 13 kHz; the sinc leaves less than -60 dB.
+static void testWetNoInterpolationImages() {
+    Params p;
+    p.timing = 0;
+    p.push = 0;
+    p.drift = 0;
+    const size_t N = 32768;
+    const double bin = (double)SR / N, guard = 120;  // Hz around each harmonic: the tone's own drift
+    for (double f : {9000.0, 13000.0}) {
+        auto y = run(sine(secs(3), f, 0.01), p);
+        auto pw = powerSpectrum(y.R, secs(2), N);
+        double tone = 0, other = 0;
+        for (size_t k = 1; k < N / 2; k++) {
+            double hz = k * bin;
+            int h = 0;  // harmonic number this bin belongs to, folded at Nyquist; 0 = none
+            for (int j = 1; j <= 5 && !h; j++) {
+                double fh = std::fmod(j * f, (double)SR);
+                if (fh > SR / 2.0) fh = SR - fh;
+                if (std::fabs(hz - fh) < guard) h = j;
+            }
+            if (h == 1) tone += pw[k];
+            else if (h == 0 && hz > 20) other += pw[k];
+        }
+        double rel = 10 * std::log10(other / tone);
+        check(rel < -55, "%.0f Hz tone: inharmonic energy %.1f dB below the tone (limit -55)", f, rel);
+    }
+}
+
 // The factory presets must name every control by the symbol faust2lv2 gives it
 // (<label>_<index>, indexed in UI order) and stay within each control's range.
 static void testPresetsMatchControls() {
@@ -621,6 +802,11 @@ int main(int argc, char** argv) {
         {"Mono: no pitch glide after attacks", testMonoNoAttackGlide},
         {"Mono: no average cancellation", testMonoSumLevel},
         {"Stability across settings and sample rates", testStability},
+        {"Resampler: whole-sample delays are exact", testResamplerIntegerDelays},
+        {"Resampler: fractional delays are flat and accurate", testResamplerFractionalDelays},
+        {"Resampler: moving delays give a clean Doppler shift", testResamplerMovingDelays},
+        {"Resampler: delays clamp to the line's range", testResamplerClamping},
+        {"Wet path: no interpolation images around high tones", testWetNoInterpolationImages},
         {"Presets match the controls", testPresetsMatchControls},
     };
     int total = (int)(sizeof(tests) / sizeof(tests[0])), failed = 0;

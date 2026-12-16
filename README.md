@@ -10,12 +10,14 @@ The wet path applies several layers of processing to differentiate it from the d
 
 1. **Micro-delay** - A slowly wandering delay (5-60 ms depending on Timing) built from quasi-random sinusoidal wander plus a slow drift component. Simulates natural timing variation between two performances.
 2. **Allpass phase shifting** - 8 cascaded first-order allpass filters with LFO-modulated coefficients. The Push control scales both the modulation depth and speed, creating timbral/phase differences between the channels.
-3. **Pitch modulation** - A modulated delay line centered at 5 ms, driven by three slow, non-harmonically related oscillators (0.04-0.11 Hz), adds quasi-random pitch drift. The Drift control sets the overall depth. Drift is gentler right after a detected onset and doubles over the next 0.5 s of sustain (up to ±20 ms of delay excursion at the default Drift, ±40 ms at maximum; delays below 0 ms are clamped). The onset only changes how fast the pitch drifts, never the delay position itself, so note attacks don't cause pitch glides that would sound like chorus when the stereo output is summed to mono.
+3. **Pitch modulation** - A modulated delay line centered at 5 ms, driven by three slow, non-harmonically related oscillators (0.04-0.11 Hz), adds quasi-random pitch drift. The Drift control sets the overall depth. Drift is gentler right after a detected onset and doubles over the next 0.5 s of sustain (up to ±20 ms of delay excursion at the default Drift, ±40 ms at maximum; delays below the resampler's 16-sample minimum are clamped). The onset only changes how fast the pitch drifts, never the delay position itself, so note attacks don't cause pitch glides that would sound like chorus when the stereo output is summed to mono.
 4. **Spectral tilt** - A slowly wandering high-shelf filter (±1.1 dB at 1 kHz) provides time-varying tonal variation.
 5. **Asymmetric saturation** - Soft clipping with 2nd and 3rd harmonic generation adds timbral coloring that differs from the dry signal.
 6. **Transient softener** - Reduces fast attack transients by up to 25%, simulating pick angle and pressure variation between takes.
 
 The wet channel has a fixed +1.5 dB gain bias to keep it consistently present in the mix.
+
+Both delay lines (micro-delay and pitch modulation) move continuously, so they read between samples through a band-limited resampler (`dsp/sincdelay.lib`): a 32-tap Kaiser-windowed sinc, flat to about 0.42 × the sample rate (18.4 kHz at 44.1 kHz) with interpolation images about 80 dB down. Linear interpolation would dull the top octave by an amount that varies with the delay, and as the delay moves its images would fold back as inharmonic grit around high notes. The resampler needs 16 samples on either side of the read point, so the shortest possible delay is 16 samples (0.36 ms at 44.1 kHz) rather than 0.
 
 ## Parameters
 
@@ -68,7 +70,7 @@ make test                   # one PASS/FAIL line per test
 make test TEST_FLAGS=-v     # also print every measurement
 ```
 
-The tests compile the DSP to a plain C++ class with `faust` and drive it with synthetic signals (noise, sines, tone bursts), one per modelled effect: micro-delay range per Timing, allpass phase smearing per Push, pitch drift per Drift, onset detection per Sensitivity, spectral tilt, saturation harmonics, transient softening and the wet gain bias. They also check mono compatibility (no pitch glide after note attacks, no average cancellation below 300 Hz when the channels are summed), stability at 44.1-192 kHz, and that the factory presets name every control correctly. They need only `faust` and a C++17 compiler; `faust2lv2` and the LV2 headers aren't required.
+The tests compile the DSP to a plain C++ class with `faust` and drive it with synthetic signals (noise, sines, tone bursts), one per modelled effect: micro-delay range per Timing, allpass phase smearing per Push, pitch drift per Drift, onset detection per Sensitivity, spectral tilt, saturation harmonics, transient softening and the wet gain bias. The delay lines' resampler (`dsp/sincdelay.lib`) is also built on its own through `tests/sincdelay_test.dsp` and compared against an ideal band-limited delay, for static and moving delays from DC to 0.4 × the sample rate, and the wet path is checked for interpolation images around high tones. They also check mono compatibility (no pitch glide after note attacks, no average cancellation below 300 Hz when the channels are summed), stability at 44.1-192 kHz, and that the factory presets name every control correctly. They need only `faust` and a C++17 compiler; `faust2lv2` and the LV2 headers aren't required.
 
 GitHub Actions runs them on every push and pull request (`.github/workflows/tests.yml`).
 
